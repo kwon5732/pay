@@ -1,0 +1,812 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>카페일리터 동백점 · 급여명세서</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script>
+tailwind.config = {
+  theme: {
+    extend: {
+      colors: {
+        coffee: {
+          50:'#FAEEDA', 100:'#FAC775', 200:'#EF9F27',
+          400:'#BA7517', 600:'#854F0B', 800:'#633806', 900:'#412402'
+        }
+      },
+      fontFamily: { sans: ['"Noto Sans KR"','"Apple SD Gothic Neo"','sans-serif'] }
+    }
+  }
+}
+</script>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700&display=swap" rel="stylesheet"/>
+<style>
+  *{-webkit-tap-highlight-color:transparent;box-sizing:border-box}
+  .card{background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:16px;margin-bottom:12px}
+  .field-label{display:block;font-size:11px;color:#6b7280;font-weight:500;margin-bottom:4px}
+  .field-input{width:100%;padding:8px 12px;border:1px solid #d1d5db;border-radius:8px;background:#f9fafb;font-size:13px;color:#111827;font-family:inherit;outline:none;transition:border .15s}
+  .field-input:focus{border-color:#BA7517;box-shadow:0 0 0 2px rgba(186,117,23,.15)}
+  .btn-primary{background:#BA7517;color:#fff;border:none;border-radius:8px;font-family:inherit;font-weight:500;cursor:pointer;transition:all .15s}
+  .btn-primary:hover{background:#854F0B}
+  .btn-primary:active{transform:scale(.97)}
+  .btn-primary:disabled{opacity:.4;cursor:not-allowed}
+  .btn-ghost{background:#fff;color:#6b7280;border:1px solid #d1d5db;border-radius:8px;font-family:inherit;cursor:pointer;transition:all .15s}
+  .btn-ghost:hover{background:#f9fafb}
+  .btn-ghost:active{transform:scale(.97)}
+  .btn-ghost:disabled{opacity:.4;cursor:not-allowed}
+  .btn-danger{background:#fff;color:#ef4444;border:1px solid #fca5a5;border-radius:8px;font-family:inherit;cursor:pointer;transition:all .15s}
+  .btn-danger:hover{background:#fef2f2}
+</style>
+</head>
+<body class="bg-gray-50 font-sans min-h-screen">
+<div id="root"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.2/babel.min.js"></script>
+
+<script type="text/babel">
+const { useState, useEffect, useRef, useCallback } = React;
+
+/* ─── 상수 ─── */
+const DEFAULT_RATE = 10320;
+const DEFAULT_BIZ = {
+  addr: '경기도 용인시 기흥구 평촌2로1번길 3',
+  name: '카페일리터동백점',
+  ceo:  '변 소 연',
+};
+const SK = { e: 'cafe_emps_v3', p: 'cafe_pays_v3', b: 'cafe_biz_v1' };
+
+/* ─── 유틸 ─── */
+const floor10 = n => Math.floor(n / 10) * 10;
+const won     = n => Number(n || 0).toLocaleString('ko-KR');
+const uid     = () => Math.random().toString(36).slice(2,9) + Date.now().toString(36);
+
+function calcPay(workH, workM, workBrks, rate, minWage) {
+  const h = parseInt(workH) || 0;
+  const m = parseInt(workM) || 0;
+  const brks = parseInt(workBrks) || 0;
+  const r = parseInt(rate) || DEFAULT_RATE;
+  const basic   = floor10(((h * 60 + m) / 60) * r);
+  const brkUnit = Math.floor(r / 2);
+  const brkDed  = brks * brkUnit;
+  const gross   = basic - brkDed;
+  const inc     = floor10(gross * 0.03);
+  const loc     = floor10(inc * 0.1);
+  const mwd     = minWage ? floor10(gross * 0.1) : 0;
+  const totalDed = inc + loc + mwd;
+  return { basic, brkUnit, brkDed, gross, inc, loc, mwd, totalDed, net: gross - totalDed };
+}
+
+function nextPaymentDate(year, month) {
+  let y = parseInt(year), mo = parseInt(month) + 1;
+  if (mo > 12) { mo = 1; y++; }
+  return `${y}년 ${String(mo).padStart(2,'0')}월 05일`;
+}
+
+/* ─── 스토어 (localStorage) ─── */
+function useStore() {
+  const [employees, setEmployees] = useState(() => {
+    try { return JSON.parse(localStorage.getItem(SK.e) || '[]'); } catch { return []; }
+  });
+  const [payslips, setPayslips] = useState(() => {
+    try { return JSON.parse(localStorage.getItem(SK.p) || '[]'); } catch { return []; }
+  });
+  const [biz, setBizRaw] = useState(() => {
+    try { return { ...DEFAULT_BIZ, ...JSON.parse(localStorage.getItem(SK.b) || '{}') }; } catch { return { ...DEFAULT_BIZ }; }
+  });
+
+  useEffect(() => { localStorage.setItem(SK.e, JSON.stringify(employees)); }, [employees]);
+  useEffect(() => { localStorage.setItem(SK.p, JSON.stringify(payslips));  }, [payslips]);
+  useEffect(() => { localStorage.setItem(SK.b, JSON.stringify(biz));       }, [biz]);
+
+  const addEmployee    = emp  => setEmployees(p => [...p, { ...emp, id: uid() }]);
+  const updateEmployee = emp  => setEmployees(p => p.map(e => e.id === emp.id ? emp : e));
+  const deleteEmployee = id   => setEmployees(p => p.filter(e => e.id !== id));
+  const addPayslip     = pay  => setPayslips(p => [pay, ...p]);
+  const deletePayslip  = id   => setPayslips(p => p.filter(x => x.id !== id));
+  const updateBiz      = val  => setBizRaw(p => ({ ...p, ...val }));
+
+  return { employees, payslips, biz, addEmployee, updateEmployee, deleteEmployee, addPayslip, deletePayslip, updateBiz };
+}
+
+/* ══════════════════════════════════════
+   컴포넌트들
+══════════════════════════════════════ */
+
+/* ── 직원 목록 ── */
+function EmployeeList({ employees, onAdd, onEdit, onDelete }) {
+  const handleDelete = emp => {
+    if (window.confirm(`${emp.name}님을 삭제할까요?`)) onDelete(emp.id);
+  };
+  return (
+    <div>
+      <div className="flex justify-between items-center mb-3">
+        <h2 className="text-sm font-bold text-gray-800">직원 목록 ({employees.length}명)</h2>
+        <button onClick={onAdd} className="btn-primary text-sm px-3 py-2" aria-label="직원 추가">
+          + 추가
+        </button>
+      </div>
+      {employees.length === 0
+        ? <div className="card text-center py-10 text-gray-400">
+            <div className="text-4xl mb-2">👤</div>
+            <p className="text-sm">등록된 직원이 없습니다</p>
+            <p className="text-xs mt-1">위 버튼을 눌러 직원을 추가하세요</p>
+          </div>
+        : employees.map(emp => (
+          <div key={emp.id} className="card flex justify-between items-start gap-3">
+            <div className="flex gap-3 items-start min-w-0">
+              <div className="w-9 h-9 rounded-full bg-amber-100 text-amber-800 font-bold flex items-center justify-center text-sm shrink-0" aria-hidden="true">
+                {emp.name.slice(0,1)}
+              </div>
+              <div className="min-w-0">
+                <p className="font-bold text-sm text-gray-900">{emp.name}</p>
+                <div className="text-xs text-gray-400 mt-0.5 leading-relaxed">
+                  {emp.birth && <span>{emp.birth}<br/></span>}
+                  {emp.phone && <span>{emp.phone}<br/></span>}
+                  {emp.hire  && <span>입사: {emp.hire}</span>}
+                </div>
+              </div>
+            </div>
+            <div className="flex gap-2 shrink-0">
+              <button onClick={() => onEdit(emp)} className="btn-ghost text-xs px-3 py-1.5" aria-label={`${emp.name} 수정`}>수정</button>
+              <button onClick={() => handleDelete(emp)} className="btn-danger text-xs px-3 py-1.5" aria-label={`${emp.name} 삭제`}>삭제</button>
+            </div>
+          </div>
+        ))
+      }
+    </div>
+  );
+}
+
+/* ── 직원 폼 ── */
+
+// 숫자만 추출
+const digitsOnly = v => v.replace(/\D/g, '');
+
+// 생년월일: 숫자 6자리 입력 후 "-" 자동 삽입 → 000000-0
+function formatBirth(raw) {
+  const d = digitsOnly(raw).slice(0, 7);
+  if (d.length <= 6) return d;
+  return d.slice(0,6) + '-' + d.slice(6);
+}
+
+// 연락처: 숫자 11자리 → 000-0000-0000
+function formatPhone(raw) {
+  const d = digitsOnly(raw).slice(0, 11);
+  if (d.length <= 3)  return d;
+  if (d.length <= 7)  return d.slice(0,3) + '-' + d.slice(3);
+  return d.slice(0,3) + '-' + d.slice(3,7) + '-' + d.slice(7);
+}
+
+// 입사일: 숫자 8자리 → 0000.00.00
+function formatHire(raw) {
+  const d = digitsOnly(raw).slice(0, 8);
+  if (d.length <= 4)  return d;
+  if (d.length <= 6)  return d.slice(0,4) + '.' + d.slice(4);
+  return d.slice(0,4) + '.' + d.slice(4,6) + '.' + d.slice(6);
+}
+
+const EMP_FIELDS = [
+  { key:'name',  label:'성명',     ph:'이름 입력',       req:true,  fmt: null },
+  { key:'birth', label:'생년월일', ph:'예: 870226-2',               fmt: formatBirth, maxLen:8 },
+  { key:'phone', label:'연락처',   ph:'예: 010-1234-5678',           fmt: formatPhone, maxLen:13 },
+  { key:'hire',  label:'입사일',   ph:'예: 2026.03.09',              fmt: formatHire,  maxLen:10 },
+];
+
+function EmployeeForm({ emp, onSave, onCancel }) {
+  const [form, setForm] = useState({ name:'', birth:'', phone:'', hire:'', ...(emp||{}) });
+
+  const handleChange = (key, fmt) => e => {
+    const raw = e.target.value;
+    setForm(p => ({ ...p, [key]: fmt ? fmt(raw) : raw }));
+  };
+
+  const handleSave = () => { if (form.name?.trim()) onSave(form); };
+
+  return (
+    <div>
+      <div className="flex items-center gap-2 mb-3">
+        <button onClick={onCancel} className="btn-ghost text-sm px-3 py-1.5" aria-label="뒤로">← 뒤로</button>
+        <h2 className="text-sm font-bold text-gray-800">{emp?.id ? '직원 수정' : '직원 추가'}</h2>
+      </div>
+      <div className="card">
+        {EMP_FIELDS.map(({ key, label, ph, req, fmt, maxLen }) => (
+          <div key={key} className="mb-3">
+            <label htmlFor={`ef-${key}`} className="field-label">
+              {label}{req && <span className="text-red-500 ml-0.5">*</span>}
+            </label>
+            <input
+              id={`ef-${key}`}
+              className="field-input"
+              value={form[key]||''}
+              placeholder={ph}
+              maxLength={maxLen}
+              inputMode={key === 'name' ? 'text' : 'numeric'}
+              onChange={handleChange(key, fmt)}
+              aria-required={!!req}
+            />
+          </div>
+        ))}
+        <div className="flex gap-2 mt-1">
+          <button onClick={onCancel} className="btn-ghost flex-1 py-2.5 text-sm">취소</button>
+          <button onClick={handleSave} disabled={!form.name?.trim()} className="btn-primary flex-[2] py-2.5 text-sm">저장</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ── 명세서 작성 ── */
+const YEARS  = Array.from({length:11},(_,i)=>2026+i); // 2026~2036
+const MONTHS = Array.from({length:12},(_,i)=>i+1);
+
+function calcDefaultIssue(year, month) {
+  let y = year, mo = month + 1;
+  if (mo > 12) { mo = 1; y++; }
+  return { iy: y, im: mo };
+}
+
+function CreateForm({ employees, biz, onSaved }) {
+  const now = new Date();
+  const initYear  = Math.max(2026, now.getFullYear());
+  const initMonth = now.getMonth() + 1;
+  const { iy: initIY, im: initIM } = calcDefaultIssue(initYear, initMonth);
+
+  const [empId,    setEmpId]    = useState('');
+  const [year,     setYear]     = useState(initYear);
+  const [month,    setMonth]    = useState(initMonth);
+  const [issueYear,  setIssueYear]  = useState(initIY);
+  const [issueMonth, setIssueMonth] = useState(initIM);
+  const [workH,    setWorkH]    = useState('');
+  const [workM,    setWorkM]    = useState('0');
+  const [workBrks, setWorkBrks] = useState('0');
+  const [rate,     setRate]     = useState(DEFAULT_RATE);
+  const [minWage,  setMinWage]  = useState(false);
+
+  // 지급기간 바뀌면 발급기간 자동 갱신
+  const handleYearChange = v => {
+    const y = Number(v);
+    setYear(y);
+    const { iy, im } = calcDefaultIssue(y, month);
+    setIssueYear(iy); setIssueMonth(im);
+  };
+  const handleMonthChange = v => {
+    const mo = Number(v);
+    setMonth(mo);
+    const { iy, im } = calcDefaultIssue(year, mo);
+    setIssueYear(iy); setIssueMonth(im);
+  };
+
+  const h = parseInt(workH)||0, m = parseInt(workM)||0, brks = parseInt(workBrks)||0;
+  const hasHours = h > 0 || m > 0;
+  const c = calcPay(h, m, brks, rate, minWage);
+  const selEmp = employees.find(e => e.id === empId);
+
+  const handleSave = () => {
+    if (!empId)    { alert('직원을 선택하세요'); return; }
+    if (!hasHours) { alert('근무시간을 입력하세요'); return; }
+    const emp = employees.find(e => e.id === empId);
+    onSaved({
+      id:uid(), empId, empName:emp.name, empBirth:emp.birth||'', empHire:emp.hire||'',
+      year, month, issueYear, issueMonth,
+      workH:h, workM:m, workBrks:brks, rate:parseInt(rate)||DEFAULT_RATE,
+      minWage, ...c,
+      bizAddr: biz.addr, bizName: biz.name, bizCeo: biz.ceo,
+      createdAt: new Date().toISOString(),
+    });
+  };
+
+  const ISSUE_YEARS = Array.from({length:12},(_,i)=>2026+i);
+
+  return (
+    <div>
+      <h2 className="text-sm font-bold text-gray-800 mb-3">명세서 작성</h2>
+
+      <div className="card">
+        <p className="text-xs text-gray-400 font-medium mb-2">📅 지급 기간</p>
+        <div className="flex gap-2 mb-3">
+          <div className="flex-1">
+            <label htmlFor="cf-year" className="field-label">년도</label>
+            <select id="cf-year" className="field-input" value={year} onChange={e=>handleYearChange(e.target.value)} aria-label="년도 선택">
+              {YEARS.map(y=><option key={y} value={y}>{y}년</option>)}
+            </select>
+          </div>
+          <div className="flex-1">
+            <label htmlFor="cf-month" className="field-label">월</label>
+            <select id="cf-month" className="field-input" value={month} onChange={e=>handleMonthChange(e.target.value)} aria-label="월 선택">
+              {MONTHS.map(mo=><option key={mo} value={mo}>{mo}월</option>)}
+            </select>
+          </div>
+        </div>
+        <p className="text-xs text-gray-400 font-medium mb-2">📋 발급 기간 <span className="text-gray-300 font-normal">(기본: 지급 다음달 — 변경 시에만 수정)</span></p>
+        <div className="flex gap-2">
+          <div className="flex-1">
+            <label htmlFor="cf-iy" className="field-label">발급 년도</label>
+            <select id="cf-iy" className="field-input" value={issueYear} onChange={e=>setIssueYear(Number(e.target.value))} aria-label="발급 년도 선택">
+              {ISSUE_YEARS.map(y=><option key={y} value={y}>{y}년</option>)}
+            </select>
+          </div>
+          <div className="flex-1">
+            <label htmlFor="cf-im" className="field-label">발급 월</label>
+            <select id="cf-im" className="field-input" value={issueMonth} onChange={e=>setIssueMonth(Number(e.target.value))} aria-label="발급 월 선택">
+              {MONTHS.map(mo=><option key={mo} value={mo}>{mo}월</option>)}
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <div className="card">
+        <p className="text-xs text-gray-400 font-medium mb-2">👤 직원 선택</p>
+        {employees.length === 0
+          ? <p className="text-xs text-gray-400 text-center py-3">직원 탭에서 먼저 직원을 추가하세요</p>
+          : <>
+              <select className="field-input" value={empId} onChange={e=>setEmpId(e.target.value)} aria-label="직원 선택">
+                <option value="">-- 직원 선택 --</option>
+                {employees.map(e=><option key={e.id} value={e.id}>{e.name}</option>)}
+              </select>
+              {selEmp && (
+                <p className="text-xs text-gray-400 mt-2 bg-gray-50 rounded-lg px-3 py-2">
+                  생년월일: {selEmp.birth||'—'} &nbsp;·&nbsp; 입사일: {selEmp.hire||'—'}
+                </p>
+              )}
+            </>
+        }
+      </div>
+
+      <div className="card">
+        <p className="text-xs text-gray-400 font-medium mb-2">⏱ 근무 정보</p>
+        <label className="field-label">근무시간</label>
+        <div className="flex gap-2 items-center mb-3">
+          <input className="field-input flex-1" type="number" min="0" value={workH} placeholder="0" onChange={e=>setWorkH(e.target.value)} aria-label="근무 시간"/>
+          <span className="text-xs text-gray-400 shrink-0">시간</span>
+          <input className="field-input flex-1" type="number" min="0" max="59" value={workM} placeholder="0" onChange={e=>setWorkM(e.target.value)} aria-label="근무 분"/>
+          <span className="text-xs text-gray-400 shrink-0">분</span>
+        </div>
+        <div className="flex gap-2 mb-3">
+          <div className="flex-1">
+            <label htmlFor="cf-brks" className="field-label">휴게 횟수</label>
+            <input id="cf-brks" className="field-input" type="number" min="0" value={workBrks} onChange={e=>setWorkBrks(e.target.value)} aria-label="휴게 횟수"/>
+          </div>
+          <div className="flex-1">
+            <label htmlFor="cf-rate" className="field-label">시급 (원)</label>
+            <input id="cf-rate" className="field-input" type="number" min="0" value={rate} onChange={e=>setRate(e.target.value)} aria-label="시급"/>
+          </div>
+        </div>
+        <label className="flex items-center gap-2 cursor-pointer select-none">
+          <input type="checkbox" checked={minWage} onChange={e=>setMinWage(e.target.checked)} style={{width:15,height:15,accentColor:'#BA7517'}} aria-label="최저임금 감액 적용"/>
+          <span className="text-sm text-gray-700">최저임금 감액 적용 (90%만 지급)</span>
+        </label>
+      </div>
+
+      {hasHours && (
+        <div className="card mb-3" style={{background:'#FAEEDA',borderColor:'#FAC775'}}>
+          <p className="text-xs font-medium mb-2" style={{color:'#633806'}}>🧮 급여 계산 미리보기</p>
+          <table className="w-full text-sm">
+            <tbody>
+              {[
+                ['기본급', won(c.basic)+' 원', false],
+                c.brkDed>0 ? ['휴게공제','−'+won(c.brkDed)+' 원',true] : null,
+                ['지급액계', won(c.gross)+' 원', false],
+                ['소득세 (3%)', '−'+won(c.inc)+' 원', true],
+                ['지방소득세 (0.3%)', '−'+won(c.loc)+' 원', true],
+                c.mwd>0 ? ['최저임금 감액','−'+won(c.mwd)+' 원',true] : null,
+              ].filter(Boolean).map(([label,value,isDed])=>(
+                <tr key={label}>
+                  <td className="py-0.5" style={{color:'#854F0B'}}>{label}</td>
+                  <td className={`text-right py-0.5 ${isDed?'text-red-500':''}`} style={isDed?{}:{fontWeight:500,color:'#633806'}}>{value}</td>
+                </tr>
+              ))}
+              <tr><td colSpan="2" className="pt-2 pb-1"><hr style={{borderColor:'#EF9F27'}}/></td></tr>
+              <tr>
+                <td className="font-bold text-base" style={{color:'#412402'}}>차인지급액</td>
+                <td className="text-right font-bold text-lg" style={{color:'#412402'}}>{won(c.net)} 원</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      <button onClick={handleSave} className="btn-primary w-full py-3 text-base" aria-label="명세서 저장">
+        명세서 저장 →
+      </button>
+    </div>
+  );
+}
+
+/* ── 급여내역 ── */
+function HistoryList({ payslips, onView, onDelete }) {
+  const handleDelete = pay => {
+    if (window.confirm(`${pay.empName}님의 ${pay.year}년 ${pay.month}월분 명세서를 삭제할까요?`)) onDelete(pay.id);
+  };
+  return (
+    <div>
+      <h2 className="text-sm font-bold text-gray-800 mb-3">급여내역 ({payslips.length}건)</h2>
+      {payslips.length === 0
+        ? <div className="card text-center py-10 text-gray-400">
+            <div className="text-4xl mb-2">📋</div>
+            <p className="text-sm">저장된 명세서가 없습니다</p>
+          </div>
+        : payslips.map(pay => (
+          <div key={pay.id} className="card flex justify-between items-center gap-3">
+            <button className="text-left flex-1 min-w-0" onClick={()=>onView(pay)} aria-label={`${pay.empName} ${pay.year}년 ${pay.month}월분 명세서 보기`}>
+              <p className="font-bold text-sm text-gray-900">{pay.empName}</p>
+              <p className="text-xs text-gray-400">{pay.year}년 {pay.month}월분</p>
+              <p className="text-base font-bold mt-0.5" style={{color:'#BA7517'}}>{won(pay.net)} 원</p>
+            </button>
+            <div className="flex gap-2 shrink-0">
+              <button onClick={()=>onView(pay)} className="btn-primary px-3 py-1.5 text-xs" aria-label="보기">보기</button>
+              <button onClick={()=>handleDelete(pay)} className="btn-danger px-3 py-1.5 text-xs" aria-label="삭제">삭제</button>
+            </div>
+          </div>
+        ))
+      }
+    </div>
+  );
+}
+
+/* ── 내보내기 ── */
+function ExportTab({ employees, payslips }) {
+  const totalNet = payslips.reduce((s,p)=>s+p.net,0);
+
+  const exportCSV = () => {
+    const BOM = '\uFEFF';
+    const hdr = '이름,생년월일,연락처,입사일,년도,월,근무시간,근무분,휴게횟수,시급,기본급,휴게공제,지급액계,소득세,지방소득세,최저임금감액,공제액계,차인지급액\n';
+    const rows = payslips.map(p => {
+      const emp = employees.find(e=>e.id===p.empId);
+      return [p.empName,p.empBirth,emp?.phone||'',p.empHire,p.year,p.month,p.workH,p.workM,p.workBrks,p.rate,p.basic,p.brkDed,p.gross,p.inc,p.loc,p.mwd,p.totalDed,p.net].join(',');
+    }).join('\n');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([BOM+hdr+rows],{type:'text/csv;charset=utf-8'}));
+    a.download = `급여내역_${new Date().toLocaleDateString('ko-KR')}.csv`;
+    a.click(); URL.revokeObjectURL(a.href);
+  };
+
+  const exportJSON = () => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([JSON.stringify({employees,payslips},null,2)],{type:'application/json'}));
+    a.download = `급여데이터_백업_${new Date().toLocaleDateString('ko-KR')}.json`;
+    a.click(); URL.revokeObjectURL(a.href);
+  };
+
+  return (
+    <div>
+      <h2 className="text-sm font-bold text-gray-800 mb-3">데이터 내보내기</h2>
+      <div className="grid grid-cols-2 gap-2 mb-3">
+        {[{l:'직원 수',v:`${employees.length}명`},{l:'명세서 수',v:`${payslips.length}건`}].map(({l,v})=>(
+          <div key={l} className="bg-gray-100 rounded-xl p-4">
+            <p className="text-xs text-gray-400 mb-1">{l}</p>
+            <p className="text-2xl font-bold text-gray-900">{v}</p>
+          </div>
+        ))}
+      </div>
+      {payslips.length > 0 && (
+        <div className="card mb-3">
+          <p className="text-xs text-gray-400 mb-1">총 차인지급액 합계</p>
+          <p className="text-xl font-bold" style={{color:'#BA7517'}}>{won(totalNet)} 원</p>
+        </div>
+      )}
+      <div className="card">
+        <p className="text-sm font-bold text-gray-800 mb-0.5">급여내역 CSV 내보내기</p>
+        <p className="text-xs text-gray-400 mb-3">Excel에서 열 수 있는 CSV 파일 (한글 BOM 포함)</p>
+        <button onClick={exportCSV} disabled={payslips.length===0} className="btn-primary w-full py-2.5 text-sm">📊 CSV 내보내기</button>
+      </div>
+      <div className="card">
+        <p className="text-sm font-bold text-gray-800 mb-0.5">전체 데이터 백업 (JSON)</p>
+        <p className="text-xs text-gray-400 mb-3">직원 정보 + 급여내역 전체 백업</p>
+        <button onClick={exportJSON} disabled={employees.length===0&&payslips.length===0} className="btn-ghost w-full py-2.5 text-sm">💾 JSON 백업</button>
+      </div>
+    </div>
+  );
+}
+
+/* ── 사업장 설정 ── */
+function SettingsTab({ biz, onUpdate }) {
+  const [form, setForm] = useState({ ...biz });
+  const [saved, setSaved] = useState(false);
+  const set = k => e => setForm(p => ({ ...p, [k]: e.target.value }));
+
+  const handleSave = () => {
+    onUpdate(form);
+    setSaved(true);
+    setTimeout(() => setSaved(false), 2000);
+  };
+
+  return (
+    <div>
+      <h2 className="text-sm font-bold text-gray-800 mb-1">사업장 정보 설정</h2>
+      <p className="text-xs text-gray-400 mb-3">명세서 하단에 인쇄되는 정보입니다. 변경이 없으면 기본값을 그대로 사용하세요.</p>
+      <div className="card">
+        {[
+          { key:'addr', label:'사업장 주소', ph:'경기도 용인시 기흥구 평촌2로1번길 3' },
+          { key:'name', label:'상호명',      ph:'카페일리터동백점' },
+          { key:'ceo',  label:'대표이사',    ph:'변 소 연' },
+        ].map(({ key, label, ph }) => (
+          <div key={key} className="mb-3">
+            <label htmlFor={`biz-${key}`} className="field-label">{label}</label>
+            <input id={`biz-${key}`} className="field-input" value={form[key]||''} placeholder={ph} onChange={set(key)}/>
+          </div>
+        ))}
+        <button onClick={handleSave} className="btn-primary w-full py-2.5 text-sm">
+          {saved ? '✅ 저장됨' : '저장'}
+        </button>
+      </div>
+      <div className="card" style={{background:'#f9fafb'}}>
+        <p className="text-xs font-medium text-gray-500 mb-2">현재 적용 중인 정보</p>
+        <div className="text-xs text-gray-600 leading-6">
+          <div><span className="text-gray-400">주소 :</span> {biz.addr}</div>
+          <div><span className="text-gray-400">상호 :</span> {biz.name}</div>
+          <div><span className="text-gray-400">대표 :</span> {biz.ceo}</div>
+        </div>
+      </div>
+    </div>
+  );
+}
+function PayslipPreview({ pay, onBack }) {
+  const slipRef = useRef(null);
+  const [msg, setMsg] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  // 저장 당시 스냅샷 우선, 없으면 DEFAULT_BIZ
+  const bizAddr = pay.bizAddr || DEFAULT_BIZ.addr;
+  const bizName = pay.bizName || DEFAULT_BIZ.name;
+  const bizCeo  = pay.bizCeo  || DEFAULT_BIZ.ceo;
+
+  // 발급일: issueYear/issueMonth 우선, 없으면 레거시 nextPaymentDate
+  const idate = (pay.issueYear && pay.issueMonth)
+    ? `${pay.issueYear}년 ${String(pay.issueMonth).padStart(2,'0')}월 05일`
+    : nextPaymentDate(pay.year, pay.month);
+
+  const loadLib = src => new Promise((res,rej)=>{
+    if (document.querySelector(`script[src="${src}"]`)) { res(); return; }
+    const s = document.createElement('script');
+    s.src = src; s.onload = res; s.onerror = rej;
+    document.head.appendChild(s);
+  });
+
+  const capture = useCallback(async () => {
+    setBusy(true); setMsg('이미지 생성 중...');
+    await loadLib('https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js');
+    const canvas = await window.html2canvas(slipRef.current, { scale:2, useCORS:true, backgroundColor:'#ffffff', logging:false });
+    setMsg(''); setBusy(false);
+    return canvas;
+  }, []);
+
+  const handlePDF = async () => {
+    try {
+      const canvas = await capture();
+      await loadLib('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js');
+      const { jsPDF } = window.jspdf;
+      const pdf = new jsPDF({ orientation:'portrait', unit:'mm', format:'a4' });
+      const pw = pdf.internal.pageSize.getWidth();
+      const ph = (canvas.height / canvas.width) * pw;
+      pdf.addImage(canvas.toDataURL('image/jpeg',1.0),'JPEG',0,0,pw,Math.min(ph,pdf.internal.pageSize.getHeight()));
+      pdf.save(`급여명세서_${pay.empName}_${pay.year}년${pay.month}월.pdf`);
+      setMsg('PDF 저장 완료');
+    } catch { setMsg('PDF 생성 실패'); setBusy(false); }
+  };
+
+  const handleShare = async () => {
+    try {
+      const canvas = await capture();
+      const fname = `급여명세서_${pay.empName}_${pay.year}년${pay.month}월.jpg`;
+      canvas.toBlob(async blob => {
+        const file = new File([blob], fname, { type:'image/jpeg' });
+        try {
+          if (navigator.share && navigator.canShare?.({ files:[file] })) {
+            await navigator.share({ files:[file], title:`${pay.year}년 ${pay.month}월분 급여명세서` });
+            setMsg('공유 완료');
+          } else { throw 0; }
+        } catch {
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a'); a.href=url; a.download=fname; a.click(); URL.revokeObjectURL(url);
+          setMsg('이미지 저장 완료');
+        }
+      }, 'image/jpeg', 0.95);
+    } catch { setMsg('공유 실패'); setBusy(false); }
+  };
+
+  return (
+    <div className="min-h-screen bg-gray-50">
+      <header className="bg-white border-b border-gray-200 px-3 py-2 flex items-center gap-2 flex-wrap sticky top-0 z-10">
+        <button onClick={onBack} className="btn-ghost px-3 py-1.5 text-sm" aria-label="뒤로">← 뒤로</button>
+        <span className="font-bold text-sm text-gray-800 flex-1">{pay.empName} · {pay.year}년 {pay.month}월분</span>
+        <div className="flex gap-2">
+          <button onClick={handlePDF}   disabled={busy} className="btn-ghost px-3 py-1.5 text-xs" aria-label="PDF 저장">📄 PDF</button>
+          <button onClick={handleShare} disabled={busy} className="btn-primary px-3 py-1.5 text-xs" aria-label="이미지 공유">📤 공유</button>
+        </div>
+      </header>
+
+      {msg && (
+        <div role="status" className="px-4 py-2 text-xs text-center" style={{background:'#FAEEDA',color:'#633806'}}>{msg}</div>
+      )}
+
+      <div className="p-3 flex justify-center">
+        <div ref={slipRef} style={{background:'#fff',width:'100%',maxWidth:480,padding:'24px 20px',boxSizing:'border-box',fontFamily:"'Malgun Gothic','Apple SD Gothic Neo','Noto Sans KR',sans-serif",color:'#000'}}>
+          <div style={{textAlign:'center',fontSize:18,fontWeight:700,marginBottom:14,letterSpacing:2}}>
+            {pay.year}년 {String(pay.month).padStart(2,'0')}월분 급여명세서
+          </div>
+
+          {/* ── 사원 정보 테이블 — 테두리 없음, 지급내역과 colgroup 일치 ── */}
+          <table style={{width:'100%',borderCollapse:'collapse',tableLayout:'fixed'}}>
+            <colgroup>
+              <col style={{width:'20%'}}/>
+              <col style={{width:'30%'}}/>
+              <col style={{width:'33%'}}/>
+              <col style={{width:'17%'}}/>
+            </colgroup>
+            <tbody>
+              <tr>
+                <td colSpan="2" style={{padding:'4px 8px',fontSize:12}}><b>사 원 명</b> : {pay.empName}</td>
+                <td colSpan="2" style={{padding:'4px 8px',fontSize:12}}><b>생 년 월 일</b> : {pay.empBirth}</td>
+              </tr>
+              <tr>
+                <td colSpan="2" style={{padding:'4px 8px',fontSize:12}}><b>입 사 일</b> : {pay.empHire}</td>
+                <td colSpan="2" style={{padding:'4px 8px',fontSize:12}}><b>급여지급일</b> :&nbsp;&nbsp;&nbsp;매달 5일</td>
+              </tr>
+            </tbody>
+          </table>
+
+          {/* ── 급여 메인 테이블 (인적정보와 여백으로 분리) ── */}
+          <table style={{width:'100%',borderCollapse:'collapse',tableLayout:'fixed',marginTop:'10px'}}>
+            <colgroup>
+              <col style={{width:'20%'}}/>
+              <col style={{width:'30%'}}/>
+              <col style={{width:'33%'}}/>
+              <col style={{width:'17%'}}/>
+            </colgroup>
+            <thead>
+              {/* 헤더: 회색 음영 */}
+              <tr style={{background:'#e8e8e8'}}>
+                <th colSpan="2" style={{border:'1px solid #000',padding:'5px 4px',textAlign:'center',fontWeight:700,fontSize:11}}>지 급 내 역</th>
+                <th style={{border:'1px solid #000',padding:'5px 4px',textAlign:'center',fontWeight:700,fontSize:11}}>공 제 내 역</th>
+                <th style={{border:'1px solid #000',padding:'5px 4px',textAlign:'center',fontWeight:700,fontSize:11}}>공 제 액</th>
+              </tr>
+            </thead>
+            <tbody>
+              {/* 행1: 기본급 / 소득세 */}
+              <tr>
+                <td style={{border:'1px solid #000',padding:'5px 4px',textAlign:'center',fontSize:11,overflow:'hidden',whiteSpace:'nowrap'}}>기본급</td>
+                <td style={{border:'1px solid #000',padding:'5px 5px',textAlign:'right',fontSize:11,overflow:'hidden',whiteSpace:'nowrap'}}>{won(pay.basic)}</td>
+                <td style={{border:'1px solid #000',padding:'5px 4px',textAlign:'center',fontSize:11,overflow:'hidden',whiteSpace:'nowrap'}}>소득세</td>
+                <td style={{border:'1px solid #000',padding:'5px 5px',textAlign:'right',fontSize:11,overflow:'hidden',whiteSpace:'nowrap'}}>{won(pay.inc)}</td>
+              </tr>
+              {/* 행2: 휴게(있으면)/빈칸 + 지방소득세 */}
+              {pay.workBrks > 0 ? (
+                <tr>
+                  <td style={{border:'1px solid #000',padding:'5px 4px',textAlign:'center',fontSize:11,overflow:'hidden',whiteSpace:'nowrap'}}>휴게({pay.workBrks}회)</td>
+                  <td style={{border:'1px solid #000',padding:'5px 5px',textAlign:'right',fontSize:11,overflow:'hidden',whiteSpace:'nowrap'}}>−&nbsp;{won(pay.brkDed)}</td>
+                  <td style={{border:'1px solid #000',padding:'5px 4px',textAlign:'center',fontSize:11,overflow:'hidden',whiteSpace:'nowrap'}}>지방소득세</td>
+                  <td style={{border:'1px solid #000',padding:'5px 5px',textAlign:'right',fontSize:11,overflow:'hidden',whiteSpace:'nowrap'}}>{won(pay.loc)}</td>
+                </tr>
+              ) : (
+                <tr>
+                  <td style={{border:'1px solid #000',padding:'5px 4px',fontSize:11}}>&nbsp;</td>
+                  <td style={{border:'1px solid #000',padding:'5px 5px',fontSize:11}}>&nbsp;</td>
+                  <td style={{border:'1px solid #000',padding:'5px 4px',textAlign:'center',fontSize:11,overflow:'hidden',whiteSpace:'nowrap'}}>지방소득세</td>
+                  <td style={{border:'1px solid #000',padding:'5px 5px',textAlign:'right',fontSize:11,overflow:'hidden',whiteSpace:'nowrap'}}>{won(pay.loc)}</td>
+                </tr>
+              )}
+              {/* 최저임금 감액 행 (선택) */}
+              {pay.minWage && (
+                <tr>
+                  <td style={{border:'1px solid #000',padding:'5px 4px',fontSize:11}}>&nbsp;</td>
+                  <td style={{border:'1px solid #000',padding:'5px 5px',fontSize:11}}>&nbsp;</td>
+                  <td style={{border:'1px solid #000',padding:'5px 4px',textAlign:'center',fontSize:11,overflow:'hidden',whiteSpace:'nowrap'}}>최저임금감액</td>
+                  <td style={{border:'1px solid #000',padding:'5px 5px',textAlign:'right',fontSize:11,overflow:'hidden',whiteSpace:'nowrap'}}>{won(pay.mwd)}</td>
+                </tr>
+              )}
+              {/* 공제액계 행 */}
+              <tr>
+                <td style={{border:'1px solid #000',padding:'5px 4px',fontSize:11}}>&nbsp;</td>
+                <td style={{border:'1px solid #000',padding:'5px 5px',fontSize:11}}>&nbsp;</td>
+                <td style={{border:'1px solid #000',padding:'5px 4px',textAlign:'center',fontWeight:700,fontSize:11,overflow:'hidden',whiteSpace:'nowrap'}}>공 제 액 계</td>
+                <td style={{border:'1px solid #000',padding:'5px 5px',textAlign:'right',fontWeight:700,fontSize:11,overflow:'hidden',whiteSpace:'nowrap'}}>{won(pay.totalDed)}</td>
+              </tr>
+              {/* 지급액계 / 차인지급액 — 굵은 테두리, 숫자 길어져도 셀 밖으로 안 나가도록 fontSize 조정 */}
+              <tr>
+                <td style={{border:'2px solid #000',padding:'6px 4px',textAlign:'center',fontWeight:700,fontSize:11,overflow:'hidden',whiteSpace:'nowrap'}}>지급액계</td>
+                <td style={{border:'2px solid #000',padding:'6px 5px',textAlign:'right',fontWeight:700,fontSize:11,overflow:'hidden',whiteSpace:'nowrap'}}>{won(pay.gross)}</td>
+                <td style={{border:'2px solid #000',padding:'6px 4px',textAlign:'center',fontWeight:700,fontSize:11,overflow:'hidden',whiteSpace:'nowrap'}}>차인지급액</td>
+                <td style={{border:'2px solid #000',padding:'6px 5px',textAlign:'right',fontWeight:700,fontSize:11,overflow:'hidden',whiteSpace:'nowrap'}}>{won(pay.net)}</td>
+              </tr>
+            </tbody>
+          </table>
+
+          <div style={{marginTop:9,fontSize:10.5,lineHeight:1.9,color:'#333'}}>
+            <div>* 계산방법 : {pay.workH}시간 {String(pay.workM).padStart(2,'0')}분(근로시간)*{won(pay.rate)}(시급)={won(pay.basic)}</div>
+            {pay.workBrks > 0 && <div>* 휴게공제 : {pay.workBrks}회*{won(pay.brkUnit)}={won(pay.brkDed)}</div>}
+            {pay.minWage && <div>* 최저임금감액 적용 90%만 지급</div>}
+          </div>
+          <div style={{textAlign:'center',fontWeight:700,fontSize:15,margin:'18px 0 14px',letterSpacing:3}}>{idate}</div>
+          <div style={{textAlign:'right',fontSize:12.5,lineHeight:2.1}}>
+            <div>{bizAddr}</div>
+            <div style={{fontWeight:700,fontSize:13.5}}>{bizName}</div>
+            <div>대 표 이 사 &nbsp;&nbsp; {bizCeo} &nbsp;(인)</div>
+          </div>
+        </div>
+      </div>
+
+      <div className="p-3 flex gap-2 max-w-lg mx-auto">
+        <button onClick={handlePDF}   disabled={busy} className="btn-ghost flex-1 py-3 text-sm" aria-label="PDF 저장">📄 PDF 저장</button>
+        <button onClick={handleShare} disabled={busy} className="btn-primary flex-1 py-3 text-sm" aria-label="이미지 공유">📤 이미지 공유</button>
+      </div>
+    </div>
+  );
+}
+
+/* ══════════════════════════════════════
+   메인 App
+══════════════════════════════════════ */
+const TABS = [
+  { k:'employees', label:'직원관리', icon:'👤' },
+  { k:'create',    label:'작성',     icon:'📝' },
+  { k:'history',   label:'급여내역', icon:'📋' },
+  { k:'export',    label:'내보내기', icon:'📤' },
+  { k:'settings',  label:'설정',     icon:'⚙️' },
+];
+
+function App() {
+  const store = useStore();
+  const [tab, setTab]         = useState('employees');
+  const [preview, setPreview] = useState(null);
+  const [empForm, setEmpForm] = useState(null);
+
+  if (preview) {
+    return <PayslipPreview pay={preview} onBack={()=>setPreview(null)}/>;
+  }
+
+  return (
+    <div className="min-h-screen bg-gray-50 font-sans">
+      <header className="bg-white border-b border-gray-200 px-4 py-3 flex items-center gap-3">
+        <span className="text-2xl">☕</span>
+        <div>
+          <p className="font-bold text-sm text-gray-900 leading-none">카페일리터 동백점</p>
+          <p className="text-xs text-gray-400 mt-0.5">일용직 급여명세서 관리</p>
+        </div>
+      </header>
+
+      <nav className="sticky top-0 z-10 bg-white border-b border-gray-200"
+           style={{display:'grid',gridTemplateColumns:`repeat(${TABS.length},1fr)`}}
+           aria-label="탭 메뉴">
+        {TABS.map(t => (
+          <button key={t.k} onClick={()=>setTab(t.k)}
+            aria-label={`${t.label} 탭`}
+            aria-current={tab===t.k?'page':undefined}
+            className="flex flex-col items-center gap-0.5 py-2 text-xs font-medium transition-colors focus:outline-none"
+            style={{borderBottom:tab===t.k?'2px solid #BA7517':'2px solid transparent',
+                    color:tab===t.k?'#BA7517':'#9ca3af'}}>
+            <span className="text-base leading-none">{t.icon}</span>
+            {t.label}
+          </button>
+        ))}
+      </nav>
+
+      <main className="px-3 py-3 max-w-lg mx-auto">
+        {tab === 'employees' && (
+          empForm !== null
+            ? <EmployeeForm emp={empForm.id?empForm:null} onSave={emp=>{ emp.id?store.updateEmployee(emp):store.addEmployee(emp); setEmpForm(null); }} onCancel={()=>setEmpForm(null)}/>
+            : <EmployeeList employees={store.employees} onAdd={()=>setEmpForm({})} onEdit={e=>setEmpForm({...e})} onDelete={store.deleteEmployee}/>
+        )}
+        {tab === 'create' && (
+          <CreateForm employees={store.employees} biz={store.biz} onSaved={pay=>{ store.addPayslip(pay); setPreview(pay); setTab('history'); }}/>
+        )}
+        {tab === 'history' && (
+          <HistoryList payslips={store.payslips} onView={setPreview} onDelete={store.deletePayslip}/>
+        )}
+        {tab === 'export' && (
+          <ExportTab employees={store.employees} payslips={store.payslips}/>
+        )}
+        {tab === 'settings' && (
+          <SettingsTab biz={store.biz} onUpdate={store.updateBiz}/>
+        )}
+      </main>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App/>);
+</script>
+</body>
+</html>
